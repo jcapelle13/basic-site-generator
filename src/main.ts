@@ -1,30 +1,98 @@
-import {App, Editor, MarkdownView, Modal, Notice, Plugin} from 'obsidian';
-import {DEFAULT_SETTINGS, MyPluginSettings, SampleSettingTab} from "./settings";
-
+import { App, Editor, MarkdownView, Modal, Notice, Plugin, ReferenceCache, TFile, Workspace } from 'obsidian';
+import { DEFAULT_SETTINGS, MyPluginSettings, SampleSettingTab } from "./settings";
+const wikilinks = require("markdown-it-wikilinks")();
+const md = require("markdown-it")().use(wikilinks)
 // Remember to rename these classes and interfaces!
 
-export default class MyPlugin extends Plugin {
-	settings: MyPluginSettings;
+export default class BasicSiteGen extends Plugin {
 
+
+	async renderPage(page: TFile): Promise<TFile> {
+		console.log(page);
+		if (page.extension == "md") {
+			new Notice(`Generating page: ${page.basename}`);
+			let pageContent: string = await this.app.vault.read(page)
+			console.log(md.render(pageContent))
+
+		}
+		return page;
+	}
+
+	async renderPages(pages: Array<TFile>): Promise<Array<Promise<TFile>>> {
+		let rendered = new Array<Promise<TFile>>();
+		for (let index = 0; index < pages.length; index++) {
+			const currentPage = pages[index];
+			if (typeof currentPage != "undefined") {
+				rendered.push(this.renderPage(currentPage))
+			}
+
+		}
+		return rendered
+	}
+
+	async generateSite(rootPage?: TFile) {
+		let visited = new Array<TFile>()
+		if (typeof rootPage == "undefined") {
+			let current_page = this.app.workspace.getActiveFile();
+			if (!current_page) {
+				console.log("No Active file!")
+				return
+			}
+			rootPage = current_page
+		}
+		visited.push(rootPage)
+		for (let i = 0; i < visited.length; i++) {
+			const currentPage = visited[i];
+			console.log(visited.length)
+			if (typeof currentPage == "undefined") {
+				console.log("Something went bad!");
+				break;
+			}
+			let links = new Array<ReferenceCache>();
+			let fileCache = this.app.metadataCache.getFileCache(currentPage);
+			if (!fileCache || typeof fileCache == "undefined") {
+				continue
+			}
+			if (typeof fileCache?.links != "undefined") {
+				console.log("Adding links!")
+				links = links.concat(fileCache.links)
+			}
+			if (typeof fileCache?.embeds != "undefined") {
+				console.log("Adding embeds!")
+				links = links.concat(fileCache.embeds)
+			}
+			for (let j = 0; j < links.length; j++) {
+				let link = links[j];
+				if (typeof link != "undefined") {
+					const linkFile = this.app.metadataCache.getFirstLinkpathDest(link.link, currentPage.path)
+					if (linkFile && !visited.contains(linkFile)) {
+						visited.push(linkFile)
+					}
+				}
+
+			}
+		}
+		let renderedPages = await Promise.all(await this.renderPages(visited))
+
+	}
+
+	settings: MyPluginSettings;
 	async onload() {
 		await this.loadSettings();
-
+		console.log("Loading the plugin...")
 		// This creates an icon in the left ribbon.
-		this.addRibbonIcon('dice', 'Sample', (evt: MouseEvent) => {
+		this.addRibbonIcon('dice', 'BSG - Generate', (evt: MouseEvent) => {
 			// Called when the user clicks the icon.
-			new Notice('This is a notice!');
+			this.generateSite();
 		});
 
 		// This adds a status bar item to the bottom of the app. Does not work on mobile apps.
-		const statusBarItemEl = this.addStatusBarItem();
-		statusBarItemEl.setText('Status bar text');
-
 		// This adds a simple command that can be triggered anywhere
 		this.addCommand({
-			id: 'open-modal-simple',
-			name: 'Open modal (simple)',
+			id: 'generate-page',
+			name: 'Generate Basic Page',
 			callback: () => {
-				new SampleModal(this.app).open();
+				this.generateSite();
 			}
 		});
 		// This adds an editor command that can perform some operation on the current editor instance
@@ -70,7 +138,8 @@ export default class MyPlugin extends Plugin {
 
 	}
 
-	onunload() {
+	async onunload() {
+		console.log("Unloading...")
 	}
 
 	async loadSettings() {
@@ -88,12 +157,12 @@ class SampleModal extends Modal {
 	}
 
 	onOpen() {
-		let {contentEl} = this;
+		let { contentEl } = this;
 		contentEl.setText('Woah!');
 	}
 
 	onClose() {
-		const {contentEl} = this;
+		const { contentEl } = this;
 		contentEl.empty();
 	}
 }
